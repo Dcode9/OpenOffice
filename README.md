@@ -1,29 +1,33 @@
 <img src="assets/icon.svg" width="64" height="64" alt="OpenOffice">
 
-# OpenOffice for Android
+# OpenOffice for Android (v2 — Rust Core + Open-Source Renderers)
 
-A fast, lightweight, all-in-one native Android document viewer for **Word**, **Excel**, **PowerPoint**, and **PDF** files — built with **Kotlin**, **Jetpack Compose**, and **Material 3 Expressive**.
+A fast, offline-first, all-in-one native Android document viewer for **Word**, **Excel / ODS**, **PowerPoint**, and **PDF** files — powered by a compiled **Rust native core (`libopenoffice_core.so`)**, battle-tested **open-source renderers**, **Adaptive Multi-Screen layouts**, and **Material 3 Expressive** UI.
 
 ## Download APK
 
 Grab the latest signed, R8-optimized APK directly from [**GitHub Releases**](https://github.com/Dcode9/OpenOffice/releases/latest).
 
-## Highlights
+## Architecture & Open-Source Engines
 
-- **Material 3 Expressive UI**: Built from the ground up with `MaterialExpressiveTheme`, spring-driven `MotionScheme.expressive()`, `LargeFlexibleTopAppBar`, `HorizontalFloatingToolbar`, `ContainedLoadingIndicator`, `LinearWavyProgressIndicator`, connected `ToggleButton` filter groups, `MaterialShapes` format badges, and Material You Dynamic Color (with an emerald `#059669` fallback palette).
-- **PDF Viewer (`.pdf`)**: Hardware-accelerated native Android `PdfRenderer` with a bounded LRU bitmap cache, smooth pinch & double-tap zoom (up to 3.5×), Night Reading color inversion, wavy reading progress, and page jump sheet.
-- **Word Viewer (`.docx`, `.doc`, `.rtf`, `.txt`)**: Streaming `XmlPullParser` OOXML engine supporting headings, bold/italic/underline/strikethrough/colors/highlights/hyperlinks, lists, tables, embedded images, in-document search highlighting, System/Sepia/Night reading themes, font scaling, and Table of Contents jump sheet.
-- **Excel Viewer (`.xlsx`, `.xls`, `.csv`, `.tsv`)**: Lazy-loading multi-sheet spreadsheet viewer with virtualized 2D scrolling, sticky column letters (`A, B, C…`) & row numbers, interactive formula bar (`fx`), auto-sized columns, zoom, and in-sheet search.
-- **PowerPoint Viewer (`.pptx`, `.ppt`)**: Spring-physics `HorizontalPager` slide viewer preserving aspect ratios, proportional text/image/table placement, slide thumbnail strip, expandable speaker notes, and fullscreen Presenter Mode.
-- **Zero-Bloat & Offline-First**: Pure Kotlin + Android SDK streaming parsers with no bloated native binaries or cloud uploads. Includes a 1-tap **Try samples** pack to generate real `.pdf`, `.docx`, `.xlsx`, and `.pptx` files on device.
-- **System Integration**: Full `ACTION_VIEW` intent filters to open Office & PDF files directly from Files, Downloads, Gmail, WhatsApp, or Drive.
+- **Rust Native Core (`rust/openoffice-core`, JNI + 16 KB-aligned `.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`)**:
+  - **Excel / ODS / CSV (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv`)**: Powered by Rust [**calamine**](https://github.com/tafia/calamine) (MIT) + [**csv**](https://github.com/BurntSushi/rust-csv) (MIT/Unlicense) with virtualized 2D scrolling, Freeze Row 1, multi-sheet switching, in-sheet search, and a progressively disclosed Cell Inspector (`fx` formula/value + 1-tap copy).
+  - **PDF (`.pdf`)**: Hardware-accelerated native Android `PdfRenderer` + bounded LRU bitmap cache (connected to `ComponentCallbacks2`) paired with Rust [**lopdf**](https://github.com/J-F-Liu/lopdf) (MIT) for metadata, TOC/outline bookmarks, and live full-text search across pages. Includes 2-page book spread on tablets and Light / Warm Sepia / AMOLED Smart Night modes.
+  - **Word (`.docx`, `.rtf`, `.txt`)**: Dual-mode engine — **Print Layout** powered by offline [**docx-preview**](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0) + [**JSZip**](https://github.com/Stuk/jszip) (MIT) inside a hardened `WebViewAssetLoader` sandbox (`blockNetworkLoads = true`), paired with **Reflow Reading Mode** (Rust `quick-xml` parser, centered `760dp` optimal measure on tablets, headings outline, and System / Sepia / AMOLED themes).
+  - **PowerPoint (`.pptx`)**: Rust OOXML engine resolving `ppt/theme/theme*.xml` (`schemeClr`), slide masters, backgrounds, shapes, tables, embedded media, and `notesSlides` into responsive offline HTML5/SVG slides with spring `HorizontalPager`, side-by-side speaker notes on landscape/tablets, thumbnail navigator, and 1-tap fullscreen Presenter Mode.
+- **Adaptive Multi-Screen Material 3 Expressive UI**:
+  - `MaterialExpressiveTheme`, `MotionScheme.expressive()`, `LargeFlexibleTopAppBar`, `FloatingActionButtonMenu`, connected `ToggleButton` filters, `MaterialShapes` badges, `ContainedLoadingIndicator`, and `LinearWavyProgressIndicator`.
+  - **Phones (Portrait)**: Bottom `HorizontalFloatingToolbar` + modal bottom sheets.
+  - **Landscape / Foldables / Tablets (`>= 840dp`)**: Right-docked `VerticalFloatingToolbar`, Two-Pane Master-Detail Home, persistent collapsible Outline/TOC rail, side-by-side PowerPoint slides + speaker notes, and PDF 2-page book spread.
+  - **System Integration**: `ACTION_VIEW` intent filters, Android `PrintManager` printing, system share, and a 1-tap **Try samples** generator.
 
 ## Building from Source
 
-Requires JDK 17 and Android SDK (API 36).
+Requires Rust (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`), Android NDK r27c, JDK 17, and Android SDK (API 36).
 
 ```bash
+# 1. Test & cross-compile Rust native core
+cd rust/openoffice-core && cargo test
+# 2. Test & build signed Android APK
 ./gradlew testDebugUnitTest assembleRelease
 ```
-
-The built APK is output to `app/build/outputs/apk/release/app-release.apk`.

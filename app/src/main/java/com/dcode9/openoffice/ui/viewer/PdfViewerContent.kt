@@ -3,6 +3,7 @@ package com.dcode9.openoffice.ui.viewer
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -11,16 +12,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +51,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dcode9.openoffice.engine.pdf.PdfDocumentEngine
+import com.dcode9.openoffice.engine.pdf.PdfSearchHit
+import kotlinx.coroutines.launch
+
+enum class PdfSurfaceTheme { LIGHT, SEPIA, NIGHT }
 
 private val NightInvertMatrix = ColorMatrix(
     floatArrayOf(
@@ -55,34 +68,55 @@ private val NightInvertMatrix = ColorMatrix(
     )
 )
 
+private val SepiaPaperMatrix = ColorMatrix(
+    floatArrayOf(
+        0.96f, 0f, 0f, 0f, 6f,
+        0f, 0.91f, 0f, 0f, 2f,
+        0f, 0f, 0.78f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
 @Composable
 fun PdfViewerContent(
     engine: PdfDocumentEngine,
     initialPage: Int,
     zoomScale: Float,
-    nightInvert: Boolean,
+    surfaceTheme: PdfSurfaceTheme,
+    twoPageSpread: Boolean,
+    searchQuery: String,
     jumpToPageRequest: Int?,
     onPageChanged: (Int) -> Unit,
     onZoomChange: (Float) -> Unit,
     onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage.coerceIn(0, (engine.pageCount - 1).coerceAtLeast(0)))
+    val itemCount = if (twoPageSpread) (engine.pageCount + 1) / 2 else engine.pageCount
+    val initialItem = if (twoPageSpread) initialPage / 2 else initialPage
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.coerceIn(0, (itemCount - 1).coerceAtLeast(0)))
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var liveScale by remember(zoomScale) { mutableFloatStateOf(zoomScale) }
+    var searchHits by remember { mutableStateOf<List<PdfSearchHit>>(emptyList()) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(jumpToPageRequest) {
+    LaunchedEffect(searchQuery, engine) {
+        searchHits = if (searchQuery.trim().length >= 2) engine.searchText(searchQuery) else emptyList()
+    }
+
+    LaunchedEffect(jumpToPageRequest, twoPageSpread) {
         if (jumpToPageRequest != null && jumpToPageRequest in 0 until engine.pageCount) {
-            listState.animateScrollToItem(jumpToPageRequest)
+            val targetIdx = if (twoPageSpread) jumpToPageRequest / 2 else jumpToPageRequest
+            listState.animateScrollToItem(targetIdx.coerceIn(0, (itemCount - 1).coerceAtLeast(0)))
         }
     }
 
-    val currentPage by remember {
-        derivedStateOf { listState.firstVisibleItemIndex }
+    val currentPage by remember(twoPageSpread) {
+        derivedStateOf {
+            val idx = listState.firstVisibleItemIndex
+            if (twoPageSpread) (idx * 2).coerceAtMost((engine.pageCount - 1).coerceAtLeast(0)) else idx
+        }
     }
-    LaunchedEffect(currentPage) {
-        onPageChanged(currentPage)
-    }
+    LaunchedEffect(currentPage) { onPageChanged(currentPage) }
 
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val nextScale = (liveScale * zoomChange).coerceIn(1f, 3.5f)
@@ -93,9 +127,7 @@ fun PdfViewerContent(
                 x = (panOffset.x + panChange.x).coerceIn(-600f * nextScale, 600f * nextScale),
                 y = (panOffset.y + panChange.y).coerceIn(-300f * nextScale, 300f * nextScale)
             )
-        } else {
-            Offset.Zero
-        }
+        } else Offset.Zero
     }
 
     val progress = if (engine.pageCount <= 1) 1f else (currentPage + 1).toFloat() / engine.pageCount.toFloat()
@@ -107,6 +139,41 @@ fun PdfViewerContent(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         )
+
+        // Rust lopdf search results strip
+        if (searchQuery.trim().length >= 2) {
+            if (!engine.hasExtractableText && searchHits.isEmpty()) {
+                Text(
+                    text = "Scanned/image-only PDF — no searchable text layer detected.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            } else if (searchHits.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(searchHits) { hit ->
+                        SuggestionChip(
+                            onClick = {
+                                val target = if (twoPageSpread) hit.pageIndex / 2 else hit.pageIndex
+                                scope.launch { listState.animateScrollToItem(target) }
+                            },
+                            label = {
+                                Text(
+                                    text = "P.${hit.pageIndex + 1}: ${hit.snippet}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(180.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -125,8 +192,9 @@ fun PdfViewerContent(
                 .transformable(state = transformState, lockRotationOnZoomPan = true)
         ) {
             val density = LocalDensity.current
-            val baseRenderPx = with(density) { (maxWidth - 24.dp).toPx().toInt() }.coerceIn(600, 1440)
-            val qualityWidthPx = (baseRenderPx * if (liveScale > 1.7f) 1.6f else 1.15f).toInt().coerceIn(720, 2200)
+            val perPageDp = if (twoPageSpread) (maxWidth - 36.dp) / 2 else (maxWidth - 24.dp)
+            val baseRenderPx = with(density) { perPageDp.toPx().toInt() }.coerceIn(500, 1400)
+            val qualityWidthPx = (baseRenderPx * if (liveScale > 1.7f) 1.6f else 1.15f).toInt().coerceIn(600, 2200)
 
             LazyColumn(
                 state = listState,
@@ -138,22 +206,51 @@ fun PdfViewerContent(
                         translationX = panOffset.x
                         translationY = panOffset.y
                     },
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(engine.pageCount, key = { it }) { pageIdx ->
-                    val metric = engine.pageMetrics[pageIdx]
-                    PdfPageCard(
-                        engine = engine,
-                        pageIndex = pageIdx,
-                        aspectRatio = metric.aspectRatio,
-                        renderWidthPx = qualityWidthPx,
-                        nightInvert = nightInvert
-                    )
+                items(itemCount, key = { it }) { slotIdx ->
+                    if (twoPageSpread) {
+                        val leftIdx = slotIdx * 2
+                        val rightIdx = leftIdx + 1
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PdfPageCard(
+                                engine = engine,
+                                pageIndex = leftIdx,
+                                aspectRatio = engine.pageMetrics[leftIdx].aspectRatio,
+                                renderWidthPx = qualityWidthPx,
+                                surfaceTheme = surfaceTheme,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (rightIdx < engine.pageCount) {
+                                PdfPageCard(
+                                    engine = engine,
+                                    pageIndex = rightIdx,
+                                    aspectRatio = engine.pageMetrics[rightIdx].aspectRatio,
+                                    renderWidthPx = qualityWidthPx,
+                                    surfaceTheme = surfaceTheme,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        PdfPageCard(
+                            engine = engine,
+                            pageIndex = slotIdx,
+                            aspectRatio = engine.pageMetrics[slotIdx].aspectRatio,
+                            renderWidthPx = qualityWidthPx,
+                            surfaceTheme = surfaceTheme,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
 
-            // Floating page indicator badge
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -179,7 +276,8 @@ private fun PdfPageCard(
     pageIndex: Int,
     aspectRatio: Float,
     renderWidthPx: Int,
-    nightInvert: Boolean
+    surfaceTheme: PdfSurfaceTheme,
+    modifier: Modifier = Modifier
 ) {
     var bitmap by remember(pageIndex, renderWidthPx) { mutableStateOf<Bitmap?>(null) }
 
@@ -187,12 +285,20 @@ private fun PdfPageCard(
         bitmap = engine.renderPage(pageIndex, renderWidthPx)
     }
 
+    val filter = when (surfaceTheme) {
+        PdfSurfaceTheme.NIGHT -> ColorFilter.colorMatrix(NightInvertMatrix)
+        PdfSurfaceTheme.SEPIA -> ColorFilter.colorMatrix(SepiaPaperMatrix)
+        PdfSurfaceTheme.LIGHT -> null
+    }
+
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(aspectRatio.coerceIn(0.45f, 2.2f)),
+        modifier = modifier.aspectRatio(aspectRatio.coerceIn(0.45f, 2.2f)),
         shape = RoundedCornerShape(14.dp),
-        color = if (nightInvert) Color(0xFF141414) else Color.White,
+        color = when (surfaceTheme) {
+            PdfSurfaceTheme.NIGHT -> Color(0xFF141414)
+            PdfSurfaceTheme.SEPIA -> Color(0xFFF6EEDB)
+            PdfSurfaceTheme.LIGHT -> Color.White
+        },
         shadowElevation = 2.dp
     ) {
         val bmp = bitmap
@@ -201,7 +307,7 @@ private fun PdfPageCard(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Page ${pageIndex + 1}",
                 contentScale = ContentScale.FillWidth,
-                colorFilter = if (nightInvert) ColorFilter.colorMatrix(NightInvertMatrix) else null,
+                colorFilter = filter,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(14.dp))

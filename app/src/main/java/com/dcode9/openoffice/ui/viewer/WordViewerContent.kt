@@ -1,5 +1,10 @@
 package com.dcode9.openoffice.ui.viewer
 
+import android.annotation.SuppressLint
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,10 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -44,25 +51,46 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewAssetLoader
 import com.dcode9.openoffice.engine.word.ParsedWordDocument
 import com.dcode9.openoffice.engine.word.TextAlignMode
 import com.dcode9.openoffice.engine.word.WordBlock
+import java.io.File
+import java.io.FileInputStream
 
 enum class WordPaperMode(val label: String) {
     SYSTEM("System"),
     SEPIA("Sepia"),
-    DARK("Night")
+    DARK("AMOLED")
 }
 
 @Composable
 fun WordViewerContent(
     document: ParsedWordDocument,
+    sourceFile: File,
+    printLayoutMode: Boolean,
     fontScale: Float,
     paperMode: WordPaperMode,
     searchQuery: String,
     jumpToBlockIndex: Int?,
+    onWebViewReady: (WebView?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (printLayoutMode && document.supportsPrintLayout) {
+        DocxPrintLayoutWebView(
+            file = sourceFile,
+            zoomScale = fontScale,
+            paperMode = paperMode,
+            searchQuery = searchQuery,
+            onWebViewReady = onWebViewReady,
+            modifier = modifier
+        )
+        return
+    }
+
+    LaunchedEffect(Unit) { onWebViewReady(null) }
+
     val listState = rememberLazyListState()
 
     LaunchedEffect(jumpToBlockIndex) {
@@ -81,7 +109,7 @@ fun WordViewerContent(
     val paperBg = when (paperMode) {
         WordPaperMode.SYSTEM -> MaterialTheme.colorScheme.surfaceContainerLowest
         WordPaperMode.SEPIA -> Color(0xFFFBF5E6)
-        WordPaperMode.DARK -> Color(0xFF111514)
+        WordPaperMode.DARK -> Color(0xFF000000)
     }
     val paperText = when (paperMode) {
         WordPaperMode.SYSTEM -> MaterialTheme.colorScheme.onSurface
@@ -97,50 +125,137 @@ fun WordViewerContent(
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
-        SelectionContainer {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(paperBg),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(document.blocks) { _, block ->
-                    when (block) {
-                        is WordBlock.Paragraph -> WordParagraphView(
-                            block = block,
-                            fontScale = fontScale,
-                            defaultTextColor = paperText,
-                            searchQuery = searchQuery
-                        )
-                        is WordBlock.Table -> WordTableView(
-                            table = block,
-                            fontScale = fontScale,
-                            textColor = paperText
-                        )
-                        is WordBlock.EmbeddedImage -> {
-                            Image(
-                                bitmap = block.bitmap.asImageBitmap(),
-                                contentDescription = block.description.ifBlank { "Embedded document image" },
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+        // Centered optimal reading measure (max 760dp on tablets & foldables)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(paperBg),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            SelectionContainer {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(document.blocks) { _, block ->
+                        when (block) {
+                            is WordBlock.Paragraph -> WordParagraphView(
+                                block = block,
+                                fontScale = fontScale,
+                                defaultTextColor = paperText,
+                                searchQuery = searchQuery
                             )
-                        }
-                        WordBlock.Divider -> {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                color = paperText.copy(alpha = 0.16f)
+                            is WordBlock.Table -> WordTableView(
+                                table = block,
+                                fontScale = fontScale,
+                                textColor = paperText
                             )
+                            is WordBlock.EmbeddedImage -> {
+                                Image(
+                                    bitmap = block.bitmap.asImageBitmap(),
+                                    contentDescription = block.description.ifBlank { "Embedded document image" },
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            }
+                            WordBlock.Divider -> {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    color = paperText.copy(alpha = 0.16f)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * Hardened, 100% offline Print Layout renderer powered by Apache-2.0 `docx-preview` + MIT `jszip`,
+ * served via `WebViewAssetLoader` with zero network access (`blockNetworkLoads = true`).
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun DocxPrintLayoutWebView(
+    file: File,
+    zoomScale: Float,
+    paperMode: WordPaperMode,
+    searchQuery: String,
+    onWebViewReady: (WebView?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(webViewRef, paperMode) {
+        val modeArg = when (paperMode) {
+            WordPaperMode.DARK -> "dark"
+            WordPaperMode.SEPIA -> "sepia"
+            WordPaperMode.SYSTEM -> "light"
+        }
+        webViewRef?.evaluateJavascript("window.setPaperTheme && window.setPaperTheme('$modeArg');", null)
+    }
+
+    LaunchedEffect(webViewRef, zoomScale) {
+        webViewRef?.evaluateJavascript("window.setZoomScale && window.setZoomScale($zoomScale);", null)
+    }
+
+    LaunchedEffect(webViewRef, searchQuery) {
+        val escaped = searchQuery.replace("\\", "\\\\").replace("'", "\\'")
+        webViewRef?.evaluateJavascript("window.highlightSearch && window.highlightSearch('$escaped');", null)
+    }
+
+    AndroidView(
+        modifier = modifier.fillMaxSize(),
+        factory = { ctx ->
+            val assetLoader = WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                .addPathHandler("/doc/") { path ->
+                    if (path == "current.docx" && file.exists()) {
+                        runCatching {
+                            WebResourceResponse(
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                null,
+                                FileInputStream(file)
+                            )
+                        }.getOrNull()
+                    } else null
+                }
+                .build()
+
+            WebView(ctx).apply {
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    blockNetworkLoads = true
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        return assetLoader.shouldInterceptRequest(request.url)
+                    }
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+                }
+                loadUrl("https://appassets.androidplatform.net/assets/docx/viewer.html")
+                webViewRef = this
+                onWebViewReady(this)
+            }
+        }
+    )
 }
 
 @Composable
@@ -164,9 +279,7 @@ private fun WordParagraphView(
 
     val annotated = remember(block, fontScale, defaultTextColor, searchQuery) {
         buildAnnotatedString {
-            if (block.isBullet) {
-                append("•  ")
-            }
+            if (block.isBullet) append("•  ")
             block.runs.forEach { run ->
                 val start = length
                 append(run.text)
@@ -194,7 +307,6 @@ private fun WordParagraphView(
                     end = end
                 )
             }
-
             if (searchQuery.isNotBlank()) {
                 val full = toString()
                 val needle = searchQuery.trim()

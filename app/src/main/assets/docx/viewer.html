@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
+  <title>OpenOffice Print Layout</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #e9eeec;
+      font-family: -apple-system, Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    body.theme-dark { background: #0e1311; }
+    body.theme-sepia { background: #efe6d2; }
+    #docx-host {
+      padding: 12px 8px 110px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .docx-wrapper {
+      background: transparent !important;
+      padding: 0 !important;
+    }
+    .docx-wrapper > section.docx {
+      margin-bottom: 16px !important;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.12) !important;
+      border-radius: 6px !important;
+      max-width: 100% !important;
+    }
+    mark.oo-hit {
+      background: #fde047;
+      color: #111827;
+      border-radius: 3px;
+      padding: 0 2px;
+    }
+    #status {
+      padding: 28px;
+      color: #4b5563;
+      text-align: center;
+      font-size: 14px;
+    }
+  </style>
+  <script src="https://appassets.androidplatform.net/assets/docx/jszip.min.js"></script>
+  <script src="https://appassets.androidplatform.net/assets/docx/docx-preview.min.js"></script>
+</head>
+<body>
+  <div id="status">Rendering Word Print Layout…</div>
+  <div id="docx-host"></div>
+  <script>
+    window.setPaperTheme = function(mode) {
+      document.body.className = mode === 'dark' ? 'theme-dark' : (mode === 'sepia' ? 'theme-sepia' : '');
+    };
+
+    window.setZoomScale = function(scale) {
+      var host = document.getElementById('docx-host');
+      host.style.zoom = scale;
+    };
+
+    window.highlightSearch = function(query) {
+      // Remove previous marks
+      document.querySelectorAll('mark.oo-hit').forEach(function(m) {
+        m.replaceWith(document.createTextNode(m.textContent));
+      });
+      var q = (query || '').trim();
+      if (!q) return 0;
+      var regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      var count = 0;
+      var firstMark = null;
+      var walker = document.createTreeWalker(document.getElementById('docx-host'), NodeFilter.SHOW_TEXT);
+      var nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      nodes.forEach(function(node) {
+        if (!node.nodeValue || !regex.test(node.nodeValue)) return;
+        regex.lastIndex = 0;
+        var frag = document.createDocumentFragment();
+        var lastIdx = 0;
+        var m;
+        while ((m = regex.exec(node.nodeValue)) !== null) {
+          if (m.index > lastIdx) frag.appendChild(document.createTextNode(node.nodeValue.slice(lastIdx, m.index)));
+          var mark = document.createElement('mark');
+          mark.className = 'oo-hit';
+          mark.textContent = m[0];
+          if (!firstMark) firstMark = mark;
+          frag.appendChild(mark);
+          lastIdx = regex.lastIndex;
+          count++;
+        }
+        if (lastIdx < node.nodeValue.length) frag.appendChild(document.createTextNode(node.nodeValue.slice(lastIdx)));
+        node.parentNode.replaceChild(frag, node);
+      });
+      if (firstMark) firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return count;
+    };
+
+    async function renderDocx() {
+      var status = document.getElementById('status');
+      var host = document.getElementById('docx-host');
+      try {
+        var resp = await fetch('https://appassets.androidplatform.net/doc/current.docx');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        var buf = await resp.arrayBuffer();
+        await window.docx.renderAsync(buf, host, null, {
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          ignoreFonts: false,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: false,
+          experimental: true,
+          useBase64URL: true
+        });
+        status.style.display = 'none';
+      } catch (err) {
+        status.textContent = 'Print Layout error: ' + (err && err.message ? err.message : err);
+      }
+    }
+    renderDocx();
+  </script>
+</body>
+</html>

@@ -10,3 +10,5 @@
 app/build
 *.jks
 *.keystore
+rust/openoffice-core/target
+rust/openoffice-core/.cargo/config.toml

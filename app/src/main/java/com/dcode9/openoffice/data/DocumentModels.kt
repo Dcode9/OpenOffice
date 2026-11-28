@@ -27,12 +27,14 @@ enum class DocumentType(
         )
     ),
     EXCEL(
-        displayName = "Excel Spreadsheet",
+        displayName = "Excel / Spreadsheet",
         shortLabel = "Excel",
-        extensions = setOf("xlsx", "xls", "csv", "tsv"),
+        extensions = setOf("xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv"),
         mimeTypes = setOf(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+            "application/vnd.oasis.opendocument.spreadsheet",
             "text/csv",
             "text/comma-separated-values"
         )
@@ -52,8 +54,11 @@ enum class DocumentType(
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/msword",
+            "application/rtf",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+            "application/vnd.oasis.opendocument.spreadsheet",
             "text/csv",
             "text/comma-separated-values",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",

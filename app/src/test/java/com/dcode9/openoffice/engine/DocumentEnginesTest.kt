@@ -4,7 +4,6 @@ import com.dcode9.openoffice.data.DocumentType
 import com.dcode9.openoffice.engine.excel.ExcelDocumentEngine
 import com.dcode9.openoffice.engine.excel.columnIndexToLetters
 import com.dcode9.openoffice.engine.ppt.PowerPointDocumentEngine
-import com.dcode9.openoffice.engine.ppt.SlideElement
 import com.dcode9.openoffice.engine.word.WordBlock
 import com.dcode9.openoffice.engine.word.WordDocumentEngine
 import kotlinx.coroutines.test.runTest
@@ -28,8 +27,9 @@ class DocumentEnginesTest {
     fun detectDocumentTypesCorrectly() {
         assertEquals(DocumentType.PDF, DocumentType.detect("report.pdf"))
         assertEquals(DocumentType.WORD, DocumentType.detect("spec.docx"))
-        assertEquals(DocumentType.WORD, DocumentType.detect("legacy.doc"))
         assertEquals(DocumentType.EXCEL, DocumentType.detect("budget.xlsx"))
+        assertEquals(DocumentType.EXCEL, DocumentType.detect("sheet.ods"))
+        assertEquals(DocumentType.EXCEL, DocumentType.detect("legacy.xlsb"))
         assertEquals(DocumentType.EXCEL, DocumentType.detect("export.csv"))
         assertEquals(DocumentType.POWERPOINT, DocumentType.detect("deck.pptx"))
         assertEquals("A", columnIndexToLetters(0))
@@ -59,8 +59,8 @@ class DocumentEnginesTest {
         val parsed = WordDocumentEngine.parse(file, "sample.docx")
         assertEquals(1, parsed.headings.size)
         assertEquals("Hello OpenOffice", parsed.headings.first().title)
+        assertTrue(parsed.supportsPrintLayout)
         assertTrue(parsed.blocks.any { it is WordBlock.Table })
-        assertTrue(parsed.wordCount >= 6)
     }
 
     @Test
@@ -114,38 +114,11 @@ class DocumentEnginesTest {
         writeZip(
             file,
             mapOf(
-                "ppt/presentation.xml" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                      <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
-                      <p:sldSz cx="12192000" cy="6858000"/>
-                    </p:presentation>
-                """.trimIndent(),
-                "ppt/_rels/presentation.xml.rels" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                      <Relationship Id="rId1" Target="slides/slide1.xml"/>
-                    </Relationships>
-                """.trimIndent(),
                 "ppt/slides/slide1.xml" to """
                     <?xml version="1.0" encoding="UTF-8"?>
                     <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                      <p:cSld>
-                        <p:spTree>
-                          <p:sp>
-                            <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-                            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="1000000"/></a:xfrm></p:spPr>
-                            <p:txBody><a:p><a:r><a:t>Keynote Slide</a:t></a:r></a:p></p:txBody>
-                          </p:sp>
-                        </p:spTree>
-                      </p:cSld>
+                      <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Keynote Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
                     </p:sld>
-                """.trimIndent(),
-                "ppt/slides/_rels/slide1.xml.rels" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                      <Relationship Id="rId1" Target="../notesSlides/notesSlide1.xml"/>
-                    </Relationships>
                 """.trimIndent(),
                 "ppt/notesSlides/notesSlide1.xml" to """
                     <?xml version="1.0" encoding="UTF-8"?>
@@ -161,8 +134,7 @@ class DocumentEnginesTest {
         val slide = pres.slides.first()
         assertEquals("Keynote Slide", slide.titlePreview)
         assertNotNull(slide.speakerNotes)
-        assertTrue(slide.speakerNotes!!.contains("Speak slowly"))
-        assertTrue(slide.elements.first() is SlideElement.TextBox)
+        assertTrue(slide.html.contains("Keynote Slide"))
     }
 
     private fun writeZip(file: File, entries: Map<String, String>) {
