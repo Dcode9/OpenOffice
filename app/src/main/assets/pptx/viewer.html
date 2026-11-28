@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
+  <title>OpenOffice PowerPoint Viewer</title>
+  <link rel="stylesheet" href="https://appassets.androidplatform.net/assets/pptx/pptxjs.css" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: -apple-system, Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #stage-wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+      touch-action: pan-y pinch-zoom;
+    }
+    #slide-frame {
+      position: relative;
+      overflow: hidden;
+      border-radius: 14px;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.22);
+      background: #ffffff;
+    }
+    #slide-content {
+      transform-origin: top left;
+    }
+    #slide-content > section.slide {
+      margin: 0 !important;
+      position: relative !important;
+      overflow: hidden !important;
+    }
+    #status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #6b7280;
+      font-size: 14px;
+      padding: 20px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <div id="status">Rendering PowerPoint Deck…</div>
+    <div id="slide-frame" style="display:none;">
+      <div id="slide-content"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { pptxToHtml } from 'https://appassets.androidplatform.net/assets/pptx/ppt-parser.browser.js';
+
+    let slides = [];
+    let currentIndex = 0;
+    let slideW = 1280;
+    let slideH = 720;
+
+    const statusEl = document.getElementById('status');
+    const frameEl = document.getElementById('slide-frame');
+    const contentEl = document.getElementById('slide-content');
+    const wrapEl = document.getElementById('stage-wrap');
+
+    function fitCurrentSlide() {
+      if (!slides.length) return;
+      const availW = Math.max(200, wrapEl.clientWidth - 16);
+      const availH = Math.max(140, wrapEl.clientHeight - 16);
+      const scale = Math.min(availW / slideW, availH / slideH);
+      frameEl.style.width = Math.round(slideW * scale) + 'px';
+      frameEl.style.height = Math.round(slideH * scale) + 'px';
+      contentEl.style.width = slideW + 'px';
+      contentEl.style.height = slideH + 'px';
+      contentEl.style.transform = 'scale(' + scale + ')';
+    }
+
+    function showSlide(idx) {
+      if (!slides.length) return;
+      currentIndex = Math.max(0, Math.min(slides.length - 1, idx));
+      const s = slides[currentIndex];
+      contentEl.innerHTML = s.html || '';
+      const sec = contentEl.querySelector('section.slide');
+      if (sec) {
+        const w = parseFloat(sec.style.width);
+        const h = parseFloat(sec.style.height);
+        if (w > 100 && h > 100) { slideW = w; slideH = h; }
+      }
+      fitCurrentSlide();
+      if (window.AndroidPptx && window.AndroidPptx.onSlideChanged) {
+        window.AndroidPptx.onSlideChanged(currentIndex, slides.length);
+      }
+    }
+
+    window.goToSlide = function(idx) { showSlide(Number(idx) || 0); };
+    window.nextSlide = function() { showSlide(currentIndex + 1); };
+    window.prevSlide = function() { showSlide(currentIndex - 1); };
+
+    // Clean horizontal swipe navigation inside the slide stage
+    let touchStartX = 0;
+    let touchStartY = 0;
+    wrapEl.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    wrapEl.addEventListener('touchend', (e) => {
+      if (e.changedTouches.length === 1) {
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < 0) showSlide(currentIndex + 1);
+          else showSlide(currentIndex - 1);
+        }
+      }
+    }, { passive: true });
+
+    const ro = new ResizeObserver(() => fitCurrentSlide());
+    ro.observe(wrapEl);
+
+    async function loadDeck() {
+      try {
+        const resp = await fetch('https://appassets.androidplatform.net/doc/current.pptx');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const buf = await resp.arrayBuffer();
+        const result = await pptxToHtml(buf, { mediaProcess: true, themeProcess: true });
+        if (result && result.styles) {
+          const st = document.createElement('style');
+          st.textContent = result.styles;
+          document.head.appendChild(st);
+        }
+        if (result && result.slideSize && result.slideSize.width && result.slideSize.height) {
+          slideW = result.slideSize.width;
+          slideH = result.slideSize.height;
+        }
+        slides = (result && Array.isArray(result.slides)) ? result.slides : [];
+        if (!slides.length) {
+          statusEl.textContent = 'No slides found in this presentation.';
+          return;
+        }
+        statusEl.style.display = 'none';
+        frameEl.style.display = 'block';
+        const initial = Number(new URLSearchParams(location.search).get('slide') || '0');
+        showSlide(initial);
+      } catch (err) {
+        statusEl.textContent = 'PowerPoint render error: ' + (err && err.message ? err.message : err);
+      }
+    }
+
+    loadDeck();
+  </script>
+</body>
+</html>

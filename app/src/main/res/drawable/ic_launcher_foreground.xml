@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp geometric "O" emblem matching OpenOffice assets/icon.svg -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28C39.64,28 28,39.64 28,54C28,68.36 39.64,80 54,80C68.36,80 80,68.36 80,54C80,39.64 68.36,28 54,28ZM54,70.5C44.89,70.5 37.5,63.11 37.5,54C37.5,44.89 44.89,37.5 54,37.5C63.11,37.5 70.5,44.89 70.5,54C70.5,63.11 63.11,70.5 54,70.5Z" />
+</vector>
