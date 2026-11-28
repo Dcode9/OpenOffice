@@ -217,40 +217,14 @@ private fun DocxPrintLayoutWebView(
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
-            val assetLoader = WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
-                .addPathHandler("/doc/") { path ->
-                    if (path == "current.docx" && file.exists()) {
-                        runCatching {
-                            WebResourceResponse(
-                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                null,
-                                FileInputStream(file)
-                            )
-                        }.getOrNull()
-                    } else null
-                }
-                .build()
-
-            WebView(ctx).apply {
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    blockNetworkLoads = true
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                        return assetLoader.shouldInterceptRequest(request.url)
-                    }
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
-                }
-                loadUrl("https://appassets.androidplatform.net/assets/docx/viewer.html")
+            OfflineWebViewSecurity.createOfflineWebView(
+                context = ctx,
+                docPathName = "current.docx",
+                docMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                docFile = file,
+                allowZoomControls = true
+            ).apply {
+                loadUrl("https://${OfflineWebViewSecurity.ASSET_HOST}/assets/docx/viewer.html")
                 webViewRef = this
                 onWebViewReady(this)
             }

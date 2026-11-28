@@ -18,7 +18,17 @@ data class ExcelCell(
     val displayValue: String,
     val formula: String? = null,
     val isNumeric: Boolean = false,
-    val isHeaderRow: Boolean = false
+    val isHeaderRow: Boolean = false,
+    val isBold: Boolean = false,
+    val bgHex: String? = null,
+    val fgHex: String? = null
+)
+
+data class ExcelMergeSpan(
+    val r1: Int,
+    val c1: Int,
+    val r2: Int,
+    val c2: Int
 )
 
 data class ExcelSheetData(
@@ -27,6 +37,7 @@ data class ExcelSheetData(
     val colCount: Int,
     val cells: Map<Long, ExcelCell>,
     val columnWidthsChars: List<Int>,
+    val merges: List<ExcelMergeSpan> = emptyList(),
     val truncated: Boolean = false
 ) {
     fun cellAt(row: Int, col: Int): ExcelCell? = cells[packCellKey(row, col)]
@@ -79,8 +90,8 @@ fun columnIndexToLetters(colIndex: Int): String {
 }
 
 /**
- * Primary engine: Battle-tested Rust `calamine` (XLSX/XLSM/XLSB/XLS/ODS) + `csv` (CSV/TSV) via JNI.
- * Fallback engine: Streaming Kotlin XML parser used when running host JVM unit tests.
+ * Primary engine: Rust `calamine` (XLSX/XLSM/XLSB/XLS/ODS) + `csv` + `styles.xml`/`mergeCells` via JNI.
+ * Fallback engine: Streaming Kotlin XML parser used for host JVM unit tests.
  */
 object ExcelDocumentEngine {
 
@@ -129,6 +140,9 @@ object ExcelDocumentEngine {
                 val v = cObj.optString("v", "")
                 val f = if (cObj.has("f") && !cObj.isNull("f")) cObj.optString("f") else null
                 val num = cObj.optBoolean("num", false)
+                val bold = cObj.optBoolean("b", false)
+                val bg = if (cObj.has("bg") && !cObj.isNull("bg")) cObj.optString("bg") else null
+                val fg = if (cObj.has("fg") && !cObj.isNull("fg")) cObj.optString("fg") else null
                 cells[packCellKey(r, c)] = ExcelCell(
                     row = r,
                     col = c,
@@ -136,11 +150,32 @@ object ExcelDocumentEngine {
                     displayValue = v,
                     formula = f,
                     isNumeric = num,
-                    isHeaderRow = r == 0
+                    isHeaderRow = r == 0,
+                    isBold = bold || r == 0,
+                    bgHex = bg,
+                    fgHex = fg
                 )
             }
         }
-        return ExcelSheetData(name, rowCount, colCount, cells, widths, truncated)
+
+        val mergesArr = json.optJSONArray("merges")
+        val merges = buildList {
+            if (mergesArr != null) {
+                for (i in 0 until mergesArr.length()) {
+                    val m = mergesArr.optJSONObject(i) ?: continue
+                    add(
+                        ExcelMergeSpan(
+                            r1 = m.optInt("r1", 0),
+                            c1 = m.optInt("c1", 0),
+                            r2 = m.optInt("r2", 0),
+                            c2 = m.optInt("c2", 0)
+                        )
+                    )
+                }
+            }
+        }
+
+        return ExcelSheetData(name, rowCount, colCount, cells, widths, merges, truncated)
     }
 
     private fun openFallbackJvm(file: File, displayName: String): ParsedExcelWorkbook {
@@ -232,7 +267,8 @@ object ExcelDocumentEngine {
                                 displayValue = display,
                                 formula = formula,
                                 isNumeric = cellType.isEmpty() && display.toDoubleOrNull() != null,
-                                isHeaderRow = currentRow == 0
+                                isHeaderRow = currentRow == 0,
+                                isBold = currentRow == 0
                             )
                             maxRow = max(maxRow, currentRow + 1)
                             maxCol = max(maxCol, currentCol + 1)
@@ -262,7 +298,7 @@ object ExcelDocumentEngine {
                     if (clean.isNotEmpty()) {
                         cells[packCellKey(rowIdx, colIdx)] = ExcelCell(
                             rowIdx, colIdx, "${columnIndexToLetters(colIdx)}${rowIdx + 1}", clean,
-                            isNumeric = clean.toDoubleOrNull() != null, isHeaderRow = rowIdx == 0
+                            isNumeric = clean.toDoubleOrNull() != null, isHeaderRow = rowIdx == 0, isBold = rowIdx == 0
                         )
                         colWidths[colIdx] = max(colWidths[colIdx] ?: 8, clean.length.coerceIn(6, 28))
                     }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
-  <title>OpenOffice Print Layout</title>
+  <title>OpenOffice Word Print Layout</title>
   <style>
     html, body {
       margin: 0;
@@ -11,24 +11,44 @@
       background: #e9eeec;
       font-family: -apple-system, Roboto, sans-serif;
       -webkit-text-size-adjust: 100%;
+      overflow-x: auto;
     }
-    body.theme-dark { background: #0e1311; }
+    body.theme-dark { background: #0c100f; }
     body.theme-sepia { background: #efe6d2; }
     #docx-host {
-      padding: 12px 8px 110px 8px;
+      padding: 12px 10px 120px 10px;
       display: flex;
       flex-direction: column;
       align-items: center;
+      box-sizing: border-box;
+      width: 100%;
     }
     .docx-wrapper {
       background: transparent !important;
       padding: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      gap: 14px !important;
+      width: 100% !important;
     }
-    .docx-wrapper > section.docx {
-      margin-bottom: 16px !important;
-      box-shadow: 0 4px 18px rgba(0,0,0,0.12) !important;
-      border-radius: 6px !important;
-      max-width: 100% !important;
+    .oo-page-frame {
+      position: relative;
+      overflow: hidden;
+      border-radius: 8px;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.14);
+      background: #ffffff;
+    }
+    .oo-page-frame > section.docx {
+      margin: 0 !important;
+      box-shadow: none !important;
+      transform-origin: top left !important;
+    }
+    body.theme-sepia .oo-page-frame > section.docx {
+      filter: sepia(0.22) brightness(0.97);
+    }
+    body.theme-dark .oo-page-frame > section.docx {
+      filter: invert(0.92) hue-rotate(180deg);
     }
     mark.oo-hit {
       background: #fde047;
@@ -37,11 +57,12 @@
       padding: 0 2px;
     }
     #status {
-      padding: 28px;
+      padding: 36px 20px;
       color: #4b5563;
       text-align: center;
       font-size: 14px;
     }
+    body.theme-dark #status { color: #9ca3af; }
   </style>
   <script src="https://appassets.androidplatform.net/assets/docx/jszip.min.js"></script>
   <script src="https://appassets.androidplatform.net/assets/docx/docx-preview.min.js"></script>
@@ -50,17 +71,35 @@
   <div id="status">Rendering Word Print Layout…</div>
   <div id="docx-host"></div>
   <script>
+    var userZoom = 1.0;
+
+    function fitPages() {
+      var availW = Math.max(280, window.innerWidth - 20);
+      var frames = document.querySelectorAll('.oo-page-frame');
+      frames.forEach(function(frame) {
+        var sec = frame.querySelector('section.docx');
+        if (!sec) return;
+        sec.style.transform = 'none';
+        var naturalW = sec.scrollWidth || sec.offsetWidth || 794;
+        var naturalH = sec.scrollHeight || sec.offsetHeight || 1123;
+        var baseScale = Math.min(1.0, availW / naturalW);
+        var finalScale = baseScale * userZoom;
+        sec.style.transform = 'scale(' + finalScale + ')';
+        frame.style.width = Math.ceil(naturalW * finalScale) + 'px';
+        frame.style.height = Math.ceil(naturalH * finalScale) + 'px';
+      });
+    }
+
     window.setPaperTheme = function(mode) {
       document.body.className = mode === 'dark' ? 'theme-dark' : (mode === 'sepia' ? 'theme-sepia' : '');
     };
 
     window.setZoomScale = function(scale) {
-      var host = document.getElementById('docx-host');
-      host.style.zoom = scale;
+      userZoom = Math.max(0.7, Math.min(2.6, Number(scale) || 1.0));
+      fitPages();
     };
 
     window.highlightSearch = function(query) {
-      // Remove previous marks
       document.querySelectorAll('mark.oo-hit').forEach(function(m) {
         m.replaceWith(document.createTextNode(m.textContent));
       });
@@ -112,11 +151,23 @@
           experimental: true,
           useBase64URL: true
         });
+        // Wrap each rendered page in a responsive scaled frame so it fits mobile screens cleanly
+        var pages = host.querySelectorAll('section.docx');
+        pages.forEach(function(sec) {
+          var frame = document.createElement('div');
+          frame.className = 'oo-page-frame';
+          sec.parentNode.insertBefore(frame, sec);
+          frame.appendChild(sec);
+        });
         status.style.display = 'none';
+        requestAnimationFrame(fitPages);
+        setTimeout(fitPages, 250);
       } catch (err) {
         status.textContent = 'Print Layout error: ' + (err && err.message ? err.message : err);
       }
     }
+
+    window.addEventListener('resize', fitPages);
     renderDocx();
   </script>
 </body>

@@ -1,6 +1,6 @@
 package com.dcode9.openoffice.ui.viewer
 
-import android.annotation.SuppressLint
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,11 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,37 +53,79 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.dcode9.openoffice.engine.ppt.ParsedPresentation
 import com.dcode9.openoffice.engine.ppt.ParsedSlide
 import com.dcode9.openoffice.ui.adaptive.AdaptiveWindowInfo
-import kotlinx.coroutines.launch
+import java.io.File
 
+/**
+ * High-fidelity PowerPoint (.pptx) viewer powered by offline MIT `@fefeding/ppt-parser`
+ * inside a hardened WebViewAssetLoader stage, paired with Rust-extracted speaker notes,
+ * slide thumbnail strip, adaptive side-by-side layout, and fullscreen Presenter Mode.
+ */
 @Composable
 fun PowerPointViewerContent(
     presentation: ParsedPresentation,
+    sourceFile: File,
     initialSlide: Int,
     presenterMode: Boolean,
     windowInfo: AdaptiveWindowInfo,
     onSlideChanged: (Int) -> Unit,
     onTogglePresenterMode: () -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (presentation.slides.isEmpty()) {
-        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No slides found in this presentation", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var currentSlideIndex by remember(sourceFile.absolutePath) {
+        mutableIntStateOf(initialSlide.coerceIn(0, (presentation.slides.size - 1).coerceAtLeast(0)))
+    }
+    var totalSlides by remember(sourceFile.absolutePath) {
+        mutableIntStateOf(presentation.slides.size.coerceAtLeast(1))
+    }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(currentSlideIndex) {
+        onSlideChanged(currentSlideIndex)
+    }
+
+    fun jumpToSlide(idx: Int) {
+        val clamped = idx.coerceIn(0, (totalSlides - 1).coerceAtLeast(0))
+        currentSlideIndex = clamped
+        webViewRef?.evaluateJavascript("window.goToSlide && window.goToSlide($clamped);", null)
+    }
+
+    val progress = (currentSlideIndex + 1).toFloat() / totalSlides.coerceAtLeast(1).toFloat()
+    val currentSlideMeta = presentation.slides.getOrNull(currentSlideIndex)
+
+    val slideStage: @Composable (Modifier) -> Unit = { stageModifier ->
+        Box(modifier = stageModifier, contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    OfflineWebViewSecurity.createOfflineWebView(
+                        context = ctx,
+                        docPathName = "current.pptx",
+                        docMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        docFile = sourceFile,
+                        allowZoomControls = true
+                    ).apply {
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onSlideChanged(index: Int, total: Int) {
+                                    post {
+                                        currentSlideIndex = index
+                                        if (total > 0) totalSlides = total
+                                    }
+                                }
+                            },
+                            "AndroidPptx"
+                        )
+                        loadUrl("https://${OfflineWebViewSecurity.ASSET_HOST}/assets/pptx/viewer.html?slide=$currentSlideIndex")
+                        webViewRef = this
+                        onWebViewReady(this)
+                    }
+                }
+            )
         }
-        return
     }
-
-    val pagerState = rememberPagerState(
-        initialPage = initialSlide.coerceIn(0, presentation.slides.lastIndex),
-        pageCount = { presentation.slides.size }
-    )
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(pagerState.currentPage) {
-        onSlideChanged(pagerState.currentPage)
-    }
-
-    val progress = (pagerState.currentPage + 1).toFloat() / presentation.slides.size.toFloat()
-    val currentSlide = presentation.slides[pagerState.currentPage]
 
     Column(
         modifier = modifier
@@ -103,23 +150,20 @@ fun PowerPointViewerContent(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                HorizontalPager(
-                    state = pagerState,
+                Column(
                     modifier = Modifier
                         .weight(0.68f)
-                        .fillMaxHeight(),
-                    pageSpacing = 12.dp
-                ) { pageIdx ->
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        SlideWebCanvas(
-                            slide = presentation.slides[pageIdx],
-                            aspectRatio = presentation.aspectRatio,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                        .fillMaxHeight()
+                ) {
+                    slideStage(Modifier.fillMaxWidth().weight(1f))
+                    SlideNavBar(
+                        current = currentSlideIndex,
+                        total = totalSlides,
+                        onPrev = { jumpToSlide(currentSlideIndex - 1) },
+                        onNext = { jumpToSlide(currentSlideIndex + 1) }
+                    )
                 }
 
-                // Right side panel: Speaker Notes + Vertical Slide Navigator
                 Column(
                     modifier = Modifier
                         .weight(0.32f)
@@ -127,11 +171,11 @@ fun PowerPointViewerContent(
                         .padding(end = 56.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (!currentSlide.speakerNotes.isNullOrBlank()) {
-                        SpeakerNotesCard(slide = currentSlide)
+                    if (!currentSlideMeta?.speakerNotes.isNullOrBlank()) {
+                        SpeakerNotesCard(slide = currentSlideMeta!!)
                     }
                     Text(
-                        text = "Slides (${pagerState.currentPage + 1}/${presentation.slides.size})",
+                        text = "Slides (${currentSlideIndex + 1}/$totalSlides)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -143,51 +187,41 @@ fun PowerPointViewerContent(
                             SlideThumbnailCard(
                                 slide = slide,
                                 aspectRatio = presentation.aspectRatio,
-                                selected = idx == pagerState.currentPage,
+                                selected = idx == currentSlideIndex,
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = { scope.launch { pagerState.animateScrollToPage(idx) } }
+                                onClick = { jumpToSlide(idx) }
                             )
                         }
                     }
                 }
             }
         } else {
-            // Portrait Phone / Fullscreen Presenter Mode
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
+            // Portrait Phone or Fullscreen Presenter Mode
+            slideStage(
+                Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(horizontal = if (presenterMode) 8.dp else 16.dp),
-                pageSpacing = 14.dp
-            ) { pageIdx ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(enabled = presenterMode) {
-                            val next = (pageIdx + 1) % presentation.slides.size
-                            scope.launch { pagerState.animateScrollToPage(next) }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    SlideWebCanvas(
-                        slide = presentation.slides[pageIdx],
-                        aspectRatio = presentation.aspectRatio,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+                    .weight(1f)
+                    .padding(horizontal = if (presenterMode) 4.dp else 10.dp)
+            )
 
             if (!presenterMode) {
-                if (!currentSlide.speakerNotes.isNullOrBlank()) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        SpeakerNotesCard(slide = currentSlide)
+                SlideNavBar(
+                    current = currentSlideIndex,
+                    total = totalSlides,
+                    onPrev = { jumpToSlide(currentSlideIndex - 1) },
+                    onNext = { jumpToSlide(currentSlideIndex + 1) }
+                )
+
+                if (!currentSlideMeta?.speakerNotes.isNullOrBlank()) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        SpeakerNotesCard(slide = currentSlideMeta!!)
                     }
                 }
+
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 96.dp),
+                        .padding(top = 4.dp, bottom = 96.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -195,9 +229,9 @@ fun PowerPointViewerContent(
                         SlideThumbnailCard(
                             slide = slide,
                             aspectRatio = presentation.aspectRatio,
-                            selected = idx == pagerState.currentPage,
+                            selected = idx == currentSlideIndex,
                             modifier = Modifier.width(106.dp),
-                            onClick = { scope.launch { pagerState.animateScrollToPage(idx) } }
+                            onClick = { jumpToSlide(idx) }
                         )
                     }
                 }
@@ -205,20 +239,37 @@ fun PowerPointViewerContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalIconButton(
+                            onClick = { jumpToSlide(currentSlideIndex - 1) },
+                            enabled = currentSlideIndex > 0
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous slide")
+                        }
+                        Text(
+                            text = "${currentSlideIndex + 1} / $totalSlides",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        FilledTonalIconButton(
+                            onClick = { jumpToSlide(currentSlideIndex + 1) },
+                            enabled = currentSlideIndex < totalSlides - 1
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next slide")
+                        }
+                    }
                     Text(
-                        text = "Slide ${pagerState.currentPage + 1} / ${presentation.slides.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.78f)
-                    )
-                    Text(
-                        text = "Swipe or tap to advance • Exit",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Exit Presenter",
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { onTogglePresenterMode() }
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onTogglePresenterMode() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -226,44 +277,33 @@ fun PowerPointViewerContent(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SlideWebCanvas(
-    slide: ParsedSlide,
-    aspectRatio: Float,
-    modifier: Modifier = Modifier
+private fun SlideNavBar(
+    current: Int,
+    total: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit
 ) {
-    Surface(
-        modifier = modifier.aspectRatio(aspectRatio),
-        shape = RoundedCornerShape(18.dp),
-        color = parseHexColorOrNull(slide.backgroundHex) ?: Color.White,
-        shadowElevation = 4.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        AndroidView(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(18.dp)),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    settings.apply {
-                        javaScriptEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        blockNetworkLoads = true
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                    }
-                    loadDataWithBaseURL("https://appassets.androidplatform.net/", slide.html, "text/html", "UTF-8", null)
-                }
-            },
-            update = { wv ->
-                if (wv.tag != slide.number) {
-                    wv.tag = slide.number
-                    wv.loadDataWithBaseURL("https://appassets.androidplatform.net/", slide.html, "text/html", "UTF-8", null)
-                }
-            }
+        FilledTonalIconButton(onClick = onPrev, enabled = current > 0) {
+            Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous slide")
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = "Slide ${current + 1} of $total",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface
         )
+        Spacer(Modifier.width(16.dp))
+        FilledTonalIconButton(onClick = onNext, enabled = current < total - 1) {
+            Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next slide")
+        }
     }
 }
 

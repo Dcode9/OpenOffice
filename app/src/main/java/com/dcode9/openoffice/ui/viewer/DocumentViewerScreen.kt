@@ -348,11 +348,13 @@ fun DocumentViewerScreen(
                             is LoadedViewerState.PptReady -> {
                                 PowerPointViewerContent(
                                     presentation = st.presentation,
+                                    sourceFile = st.file,
                                     initialSlide = record.lastPosition,
                                     presenterMode = presenterMode,
                                     windowInfo = windowInfo,
                                     onSlideChanged = onPositionChanged,
-                                    onTogglePresenterMode = { presenterMode = !presenterMode }
+                                    onTogglePresenterMode = { presenterMode = !presenterMode },
+                                    onWebViewReady = { activePrintWebView = it }
                                 )
                             }
                         }

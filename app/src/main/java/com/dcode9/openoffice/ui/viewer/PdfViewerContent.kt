@@ -3,10 +3,11 @@ package com.dcode9.openoffice.ui.viewer
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,6 +100,10 @@ fun PdfViewerContent(
     var searchHits by remember { mutableStateOf<List<PdfSearchHit>>(emptyList()) }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(zoomScale) {
+        if (zoomScale <= 1.02f) panOffset = Offset.Zero
+    }
+
     LaunchedEffect(searchQuery, engine) {
         searchHits = if (searchQuery.trim().length >= 2) engine.searchText(searchQuery) else emptyList()
     }
@@ -118,18 +123,6 @@ fun PdfViewerContent(
     }
     LaunchedEffect(currentPage) { onPageChanged(currentPage) }
 
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val nextScale = (liveScale * zoomChange).coerceIn(1f, 3.5f)
-        liveScale = nextScale
-        onZoomChange(nextScale)
-        panOffset = if (nextScale > 1.02f) {
-            Offset(
-                x = (panOffset.x + panChange.x).coerceIn(-600f * nextScale, 600f * nextScale),
-                y = (panOffset.y + panChange.y).coerceIn(-300f * nextScale, 300f * nextScale)
-            )
-        } else Offset.Zero
-    }
-
     val progress = if (engine.pageCount <= 1) 1f else (currentPage + 1).toFloat() / engine.pageCount.toFloat()
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -140,7 +133,6 @@ fun PdfViewerContent(
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
-        // Rust lopdf search results strip
         if (searchQuery.trim().length >= 2) {
             if (!engine.hasExtractableText && searchHits.isEmpty()) {
                 Text(
@@ -182,19 +174,58 @@ fun PdfViewerContent(
                     detectTapGestures(
                         onTap = { onToggleChrome() },
                         onDoubleTap = {
-                            val next = if (liveScale > 1.4f) 1f else 2.2f
+                            val next = if (liveScale > 1.3f) 1f else 2.2f
                             liveScale = next
                             panOffset = Offset.Zero
                             onZoomChange(next)
                         }
                     )
                 }
-                .transformable(state = transformState, lockRotationOnZoomPan = true)
+                // Multi-touch-safe gesture detector: NEVER blocks 1-finger LazyColumn scrolling at 1x!
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pointerCount = event.changes.count { it.pressed }
+                            if (pointerCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    val nextScale = (liveScale * zoomChange).coerceIn(1f, 4.0f)
+                                    liveScale = nextScale
+                                    onZoomChange(nextScale)
+                                    if (nextScale > 1.02f) {
+                                        val maxPanX = (size.width * (nextScale - 1f)) / 2f
+                                        panOffset = Offset(
+                                            x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                            y = panOffset.y
+                                        )
+                                    } else {
+                                        panOffset = Offset.Zero
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } else if (liveScale > 1.02f) {
+                                // Only intercept horizontal pan when zoomed in; let vertical scroll flow
+                                val panChange = event.calculatePan()
+                                if (kotlin.math.abs(panChange.x) > kotlin.math.abs(panChange.y) * 0.8f) {
+                                    val maxPanX = (size.width * (liveScale - 1f)) / 2f
+                                    panOffset = Offset(
+                                        x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                        y = panOffset.y
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
         ) {
             val density = LocalDensity.current
             val perPageDp = if (twoPageSpread) (maxWidth - 36.dp) / 2 else (maxWidth - 24.dp)
-            val baseRenderPx = with(density) { perPageDp.toPx().toInt() }.coerceIn(500, 1400)
-            val qualityWidthPx = (baseRenderPx * if (liveScale > 1.7f) 1.6f else 1.15f).toInt().coerceIn(600, 2200)
+            val baseRenderPx = with(density) { perPageDp.toPx().toInt() }.coerceIn(600, 1440)
+            val qualityWidthPx = (baseRenderPx * if (liveScale > 1.6f) 1.75f else 1.25f).toInt().coerceIn(720, 2400)
 
             LazyColumn(
                 state = listState,
@@ -204,7 +235,6 @@ fun PdfViewerContent(
                         scaleX = liveScale
                         scaleY = liveScale
                         translationX = panOffset.x
-                        translationY = panOffset.y
                     },
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
